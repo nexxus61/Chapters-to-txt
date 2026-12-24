@@ -47,6 +47,7 @@
    *   fingerprint   Alan adından bağımsız tema izi: CSS seçicisi (varsa)
    *   toc           İçindekiler sayfasını tanıyan CSS seçicisi veya (doc, url) => boolean
    *   list          Bölüm bağlantısı seçicileri (sonuç veren ilki kullanılır)
+   *   openToc       Liste ancak bir sekmeye dokununca yükleniyorsa o sekmenin seçicisi
    *   strictList    true: list sonuç vermezse otomatik algılamaya geçilmez
    *   collect       list yerine özel toplayıcı: (doc, url) => [{ href, title }]
    *   label         Bağlantının içindeki başlık öğesi
@@ -68,6 +69,8 @@
       // querySelectorAll, <template> içeriğine girmez; şablon öğeleri listeye karışmaz.
       list: ['#tab-chapters #list-chapter [data-chapter-archive-grid] li[data-chapter-item] a[href]'],
       strictList: true,
+      // Sekme açılmadan sayfada yalnızca ilk 30 bölüm vardır (data-first-chapters-grid).
+      openToc: '#novel-detail-tabs a[href="#tab-chapters"]',
       label: '.chapter-title',
       titleAttr: true,
       reading: '.chapter-list-item--reading',
@@ -77,7 +80,7 @@
       },
       bookTitle: [
         '.col-info-desc [itemprop="name"]', '.col-info-desc h3.title', '.col-info-desc h1',
-        'a.novel-title', '.novel-title'
+        'a.novel-link', 'a.novel-title', '.novel-title'
       ],
       slug: (doc, url) => {
         const modal = doc.querySelector('#novel-feedback-modal[data-novel-id]');
@@ -86,7 +89,7 @@
       },
       chapterTitle: ['.chr-title .chr-text', '.chr-title', '.chapter-title'],
       content: ['#chr-content', '.chr-c'],
-      next: ['#next_chap'],
+      next: ['a[data-chapter-nav="next"]', '#next_chap'],
       remove: ['.js-ad-slot', '.unlock-buttons']
     },
     {
@@ -157,13 +160,14 @@
       fingerprint: '#list-chapter, ul.list-chapter, #chr-content, .chr-c, #chapter-content + .chapter-nav, #next_chap',
       toc: '#list-chapter, .list-chapter',
       list: ['#list-chapter .list-chapter a', '.list-chapter a', '#list-chapter a'],
+      openToc: '#novel-detail-tabs a[href="#tab-chapters"], #tab-chapters-title',
       label: '.chapter-title, .nchr-text, .chapter-text',
       titleAttr: true,
       paged: '#list-chapter .pagination, ul.pagination',
-      bookTitle: ['.col-info-desc h3.title', '.books h3.title', 'h3.title', 'a.novel-title', '.novel-title', 'a.truyen-title', '.truyen-title'],
+      bookTitle: ['.col-info-desc h3.title', '.books h3.title', 'h3.title', 'a.novel-link', 'a.novel-title', '.novel-title', 'a.truyen-title', '.truyen-title'],
       chapterTitle: ['.chr-title .chr-text', '.chr-title', '.chapter-title'],
       content: ['#chr-content', '.chr-c', '#chapter-content', '.chapter-c'],
-      next: ['#next_chap'],
+      next: ['#next_chap', 'a[data-chapter-nav="next"]'],
       remove: ['.unlock-buttons', '.novel_online']
     }
   ];
@@ -433,11 +437,24 @@
     /^if you find any errors\b.*\b(?:report|let us know)\b.*$/i,
     /^tip:\s*you can use left, right\b.*$/i
   ];
-  // Kısa "bu bölüm ... sitesinden alınmıştır" filigranları: site adı + tanıtım sözcüğü birlikte aranır.
-  const SITE_NAME =
-    /\b(?:novel\s?ping|novel\s?bin|novel\s?arrow|novel\s?full|novel\s?next|read\s?novel\s?full|free\s?web\s?novel|light\s?novel\s?pub|box\s?novel)\b/i;
-  const SITE_PROMO =
-    /\.\s?(?:com|net|org|me|io|co)\b|\b(?:visit|source|updated?|published|latest|follow|chapters?|read (?:at|on|the|more))\b/i;
+  // "The source of this chapter is novelping . com." gibi filigran cümleleri çoğu zaman hikâye
+  // paragrafının İÇİNE gömülür. Bu yüzden paragraf değil, yalnızca o cümle silinir.
+  const DOMAIN_END = '\\s?(?:\\.|\\(dot\\)|dot)\\s?(?:com|net|org|me|io|co)(?!\\w)';
+  const SITE_NAMES = [
+    'novel\\s?ping', 'novel\\s?bin', 'novel\\s?arrow', 'readnovelfull', 'novelfull', 'novelnext', 'freewebnovel',
+    'lightnovelpub', 'boxnovel',
+    // Açık olan sitenin kendi adresi: "site.com", "site . com", "site dot com"
+    location.hostname.split('.').slice(-2).join('.').replace(/[^\w.-]/g, '').replace(/\./g, '\\s?(?:\\.|dot)\\s?')
+  ];
+  // Site adı tek başına yetmez; cümlede bir tanıtım sözcüğü ya da ".com" da bulunmalıdır.
+  const PROMO_SITE = new RegExp(`(^|[^\\w])(?:https?://)?(?:www\\.)?(?:${SITE_NAMES.join('|')})(?:${DOMAIN_END})?(?!\\w)`, 'i');
+  const PROMO_WORD = new RegExp(
+    `${DOMAIN_END}|\\b(?:visit|source|updates?|updated|published|latest|follow|chapters?|read (?:at|on|the|more))\\b`,
+    'i'
+  );
+  // Site adı bozularak yazılsa da ("n0velb!n") tanınan kalıplar.
+  const PROMO_PHRASE =
+    /(^|[\s"”])(?:the source of this (?:chapter|content) is|get faster updates (?:on|at)|follow (?:current|new) (?:novels|episodes|chapters) (?:on|at)|(?:new|latest) (?:novel )?chapters (?:are|is) published (?:on|at)|this (?:chapter|content) (?:is|was) (?:updated|first published|taken) (?:by|on|from)|(?:read|find) (?:the )?latest chapters (?:on|at))(?!\w)/i;
 
   /** Sayfadaki <style> bloklarında gizlenen basit sınıf/kimlik seçicilerini bulur. */
   function findHiddenSelectors(doc) {
@@ -592,9 +609,31 @@
     return paragraphs;
   }
 
-  function isJunkParagraph(text) {
-    if (JUNK_PARAGRAPHS.some((pattern) => pattern.test(text))) return true;
-    return text.length < 260 && SITE_NAME.test(text) && SITE_PROMO.test(text);
+  /** Paragrafın içindeki tanıtım cümlelerini siler, hikâyenin kalanına dokunmaz. */
+  function stripPromo(text) {
+    for (const [pattern, needsPromoWord] of [[PROMO_SITE, true], [PROMO_PHRASE, false]]) {
+      let from = 0;
+      for (;;) {
+        const match = pattern.exec(text.slice(from));
+        if (!match) break;
+        const matchStart = from + match.index + match[1].length;
+        const matchEnd = from + match.index + match[0].length;
+        // Cümle, kendisinden önceki son noktalama ya da tırnaktan sonra başlar.
+        const start = Math.max(...['.', '!', '?', '…', '"', '”', '“'].map((mark) => text.lastIndexOf(mark, matchStart - 1))) + 1;
+        const tail = /[.!?…]+(?=[\s"”'’]|$)/.exec(text.slice(matchEnd));
+        let end = tail ? matchEnd + tail.index + tail[0].length : text.length;
+        const domain = /^\s*(?:c[o0]m|net|org)(?!\w)[.!?]*/i.exec(text.slice(end)); // "site . com"
+        if (domain) end += domain[0].length;
+        const sentence = text.slice(start, end);
+        if (sentence.length <= 200 && (!needsPromoWord || PROMO_WORD.test(sentence))) {
+          text = text.slice(0, start) + ' ' + text.slice(end);
+          from = start;
+        } else {
+          from = matchEnd;
+        }
+      }
+    }
+    return text;
   }
 
   /** Kapsayıcıyı kopyalar, temizler ve paragraflarını döndürür. */
@@ -603,8 +642,8 @@
     restoreMaskedEmails(clone);
     stripNoise(clone, page);
     const paragraphs = toParagraphs(clone)
-      .map((text) => cleanInline(page.watermarks.reduce((acc, mark) => acc.split(mark).join(''), text)))
-      .filter((text) => text && !isJunkParagraph(text));
+      .map((text) => cleanInline(stripPromo(page.watermarks.reduce((acc, mark) => acc.split(mark).join(''), text))))
+      .filter((text) => text && !JUNK_PARAGRAPHS.some((pattern) => pattern.test(text)));
     return { paragraphs, chars: paragraphs.reduce((sum, text) => sum + text.length, 0) };
   }
 
@@ -1767,6 +1806,7 @@
     reversed: false,
     serverToc: null, // { url, chapters }: sunucudan yeniden okunan tam liste
     loadingToc: false,
+    openingToc: false, // sitenin bölüm sekmesi az önce açıldı, liste bekleniyor
     page: null, // takip modunda, açık sayfanın çözümlenmiş hâli
     testing: false,
     run: null, // etkin veya son tamamlanan indirme
@@ -2049,7 +2089,7 @@
 
   // Liste site tarafından geç/parça parça doldurulursa panel açıkken kendini günceller.
   const listObserver = new MutationObserver(() => {
-    if (document.links.length === linkCount) return;
+    if (document.links.length === linkCount && state.chapters.length) return;
     clearTimeout(rescanTimer);
     rescanTimer = setTimeout(() => scan(false), 400);
   });
@@ -2071,15 +2111,28 @@
     ui.fab.focus({ preventScroll: true });
   }
 
+  /** Bölüm listesi sekmesi kapalıysa sitenin kendi sekmesini açar; gelen listeyi gözlemci yakalar. */
+  function openTocTab(adapter) {
+    const tab = adapter.openToc && document.querySelector(adapter.openToc);
+    if (!tab || tab.closest('li.active') || tab.classList.contains('active')) return;
+    state.openingToc = true;
+    tab.click();
+    setTimeout(() => {
+      state.openingToc = false;
+      render();
+    }, 8000);
+  }
+
   /** Sayfayı baştan çözümler ve uygun sekmeyi seçer. */
   function refreshPanel(mode) {
     const { adapter, isToc, isReader } = analyzePage();
     state.adapter = adapter;
+    if (isToc) openTocTab(adapter);
     scan(false);
     if (!mode) mode = !isToc && isReader ? 'crawl' : 'list';
     setMode(mode);
     // Hiçbir şey bulunamadıysa öğretme düğmeleri göz önünde olsun.
-    ui.settings.open = mode === 'list' ? !state.chapters.length : !state.page || !state.page.result;
+    ui.settings.open = mode === 'list' ? !state.chapters.length && !state.openingToc : !state.page || !state.page.result;
   }
 
   function setMode(mode) {
@@ -2223,7 +2276,7 @@
     if (listMode) {
       ui.count.textContent = chapters.length
         ? `${chapters.length} bölüm bulundu · ${state.via}${state.loadingToc ? ' · tam liste alınıyor…' : ''}`
-        : 'Bu sayfada bölüm listesi bulunamadı.';
+        : state.openingToc ? 'Bölüm listesi yükleniyor…' : 'Bu sayfada bölüm listesi bulunamadı.';
     } else {
       ui.count.textContent = 'Açık bölümden başlayıp “Sonraki” bağlantısını izler.';
     }
@@ -2246,7 +2299,7 @@
     );
     ui.reverse.classList.toggle('hint', descending);
     ui.listHint.textContent = !chapters.length
-      ? 'Sitedeki bölüm listesini açıp yenileyin; olmazsa aşağıdan bölüm linkini ekranda gösterin.'
+      ? state.openingToc ? '' : 'Sitedeki bölüm listesini açıp yenileyin; olmazsa aşağıdan bölüm linkini ekranda gösterin.'
       : descending
         ? 'Liste en yeni bölümden başlıyor görünüyor. Hikâye sırası için Sırayı Ters Çevir’e dokunun.'
         : paged
