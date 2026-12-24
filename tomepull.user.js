@@ -180,6 +180,7 @@
   function cleanInline(text) {
     return String(text == null ? '' : text)
       .replace(/[\u200B\u2060\uFEFF\u00AD]/g, '')
+      .replace(/([a-z])[\u200C\u200D]+(?=[a-z])/gi, '$1') // Latin harfleri arasına gizlenenler
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -437,24 +438,37 @@
     /^if you find any errors\b.*\b(?:report|let us know)\b.*$/i,
     /^tip:\s*you can use left, right\b.*$/i
   ];
-  // "The source of this chapter is novelping . com." gibi filigran cümleleri çoğu zaman hikâye
-  // paragrafının İÇİNE gömülür. Bu yüzden paragraf değil, yalnızca o cümle silinir.
-  const DOMAIN_END = '\\s?(?:\\.|\\(dot\\)|dot)\\s?(?:com|net|org|me|io|co)(?!\\w)';
+  // Filigran cümleleri ("This chapter was copied from novelping(.)com …") hikâye paragrafının İÇİNE
+  // gömülür ve her istekte değişir: "novelping dot com", Kiril harfiyle benzer harfli ya da görünmez karakterli
+  // adlar … Algılama, benzer harfleri düzeltilmiş bir kopya üzerinde yapılır.
+  const DOT = '\\s?(?:\\.|dot|[(\\[]\\s?(?:\\.|dot)\\s?[)\\]])\\s?';
+  const DOMAIN_END = `${DOT}(?:c[o0]m|net|org|me|io|co)(?!\\w)`;
   const SITE_NAMES = [
-    'novel\\s?ping', 'novel\\s?bin', 'novel\\s?arrow', 'readnovelfull', 'novelfull', 'novelnext', 'freewebnovel',
-    'lightnovelpub', 'boxnovel',
-    // Açık olan sitenin kendi adresi: "site.com", "site . com", "site dot com"
-    location.hostname.split('.').slice(-2).join('.').replace(/[^\w.-]/g, '').replace(/\./g, '\\s?(?:\\.|dot)\\s?')
+    'novel\\W{0,3}ping', 'novel\\W{0,3}bin', 'novel\\W{0,3}arrow', 'readnovelfull', 'novelfull', 'novelnext',
+    'freewebnovel', 'lightnovelpub', 'boxnovel',
+    location.hostname.split('.').slice(-2).map((part) => part.replace(/[^\w-]/g, '')).join(DOT) // açık sitenin adresi
   ];
   // Site adı tek başına yetmez; cümlede bir tanıtım sözcüğü ya da ".com" da bulunmalıdır.
   const PROMO_SITE = new RegExp(`(^|[^\\w])(?:https?://)?(?:www\\.)?(?:${SITE_NAMES.join('|')})(?:${DOMAIN_END})?(?!\\w)`, 'i');
   const PROMO_WORD = new RegExp(
-    `${DOMAIN_END}|\\b(?:visit|source|updates?|updated|published|latest|follow|chapters?|read (?:at|on|the|more))\\b`,
+    `${DOMAIN_END}|\\b(?:visit|source|updates?|updated|published|latest|newest|follow|chapters?|story|hosted|read(?:ing)?)\\b`,
     'i'
   );
-  // Site adı bozularak yazılsa da ("n0velb!n") tanınan kalıplar.
+  // Site adı tanınmayacak kadar bozulsa da ("n0velb!n") yeterli sayılan kalıplar.
   const PROMO_PHRASE =
-    /(^|[\s"”])(?:the source of this (?:chapter|content) is|get faster updates (?:on|at)|follow (?:current|new) (?:novels|episodes|chapters) (?:on|at)|(?:new|latest) (?:novel )?chapters (?:are|is) published (?:on|at)|this (?:chapter|content) (?:is|was) (?:updated|first published|taken) (?:by|on|from)|(?:read|find) (?:the )?latest chapters (?:on|at))(?!\w)/i;
+    /(^|[\s"”])(?:the source of this (?:chapter|content) is|get faster updates (?:on|at)|follow (?:the )?(?:current|new|newest) (?:novels|episodes|chapters) (?:on|at)|(?:new|latest) (?:novel )?chapters (?:are|is) published (?:on|at)|this (?:chapter|content) (?:is|was) (?:updated|first published|taken|copied) (?:by|on|from|first at)|(?:read|find) (?:the )?latest chapters (?:on|at))(?!\w)/i;
+  // Tanıtım cümlesinin başlangıcı. Büyük harf şarttır: "she read the letter" eşleşmez.
+  const PROMO_OPENER =
+    /(?:The source of this (?:chapter|content|story)|This (?:chapter|story|novel|content) (?:is|was)|You(?:’|'| a)re reading|Enjoying (?:the|this) (?:story|novel|chapter)|Read (?:this|the|more|on|at|latest)|Follow (?:the|current|new|us)|Find (?:the|this|more)|Get (?:faster|the latest)|New (?:novel )?chapters|Latest chapters|For (?:more|the latest)|Support|Visit|Go to|Check out)(?!\w)/g;
+
+  const LOOKALIKES = {
+    '\u0430': 'a', '\u0435': 'e', '\u043E': 'o', '\u0440': 'p', '\u0441': 'c', '\u0445': 'x', '\u0443': 'y', '\u0456': 'i',
+    '\u0455': 's', '\u0458': 'j', '\u0501': 'd', '\u04CF': 'l', '\u0578': 'n', '\u0261': 'g', '\u03BD': 'v', '\u03BF': 'o',
+    '\u03C1': 'p', '\u03B1': 'a', '\u03B9': 'i', '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041C': 'M', '\u041D': 'N',
+    '\u041E': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T', '\u0406': 'I', '\u039D': 'N', '\u039F': 'O', '\u03A1': 'P'
+  };
+  /** Kiril/Yunan benzer harfleri Latin karşılığına çevirir; metnin uzunluğu değişmez. */
+  const foldLookalikes = (text) => text.replace(/[\u0261\u0370-\u058F]/g, (char) => LOOKALIKES[char] || char);
 
   /** Sayfadaki <style> bloklarında gizlenen basit sınıf/kimlik seçicilerini bulur. */
   function findHiddenSelectors(doc) {
@@ -609,23 +623,38 @@
     return paragraphs;
   }
 
-  /** Paragrafın içindeki tanıtım cümlelerini siler, hikâyenin kalanına dokunmaz. */
+  /** Tamamı tanıtım cümlesi olan satır içi öğeleri siler; çevresindeki hikâyeye dokunmaz. */
+  function removePromoElements(root) {
+    for (const el of root.querySelectorAll('span,em,i,b,strong,small,font,sub,sup,u')) {
+      const text = foldLookalikes(cleanInline(el.textContent));
+      if (text.length > 200 || text.split(' ').length < 3) continue;
+      if (PROMO_PHRASE.test(text) || (PROMO_SITE.test(text) && PROMO_WORD.test(text))) el.replaceWith(' ');
+    }
+  }
+
+  /** Düz metne gömülmüş tanıtım cümlelerini siler; sınırından emin olamadığı metni bırakır. */
   function stripPromo(text) {
     for (const [pattern, needsPromoWord] of [[PROMO_SITE, true], [PROMO_PHRASE, false]]) {
       let from = 0;
       for (;;) {
-        const match = pattern.exec(text.slice(from));
+        const view = foldLookalikes(text);
+        const match = pattern.exec(view.slice(from));
         if (!match) break;
         const matchStart = from + match.index + match[1].length;
         const matchEnd = from + match.index + match[0].length;
-        // Cümle, kendisinden önceki son noktalama ya da tırnaktan sonra başlar.
-        const start = Math.max(...['.', '!', '?', '…', '"', '”', '“'].map((mark) => text.lastIndexOf(mark, matchStart - 1))) + 1;
-        const tail = /[.!?…]+(?=[\s"”'’]|$)/.exec(text.slice(matchEnd));
+
+        // Başlangıç: önceki noktalama/tırnak; noktalama eksikse bilinen son açılış kalıbı.
+        let start = Math.max(...['.', '!', '?', '…', '"', '”', '“'].map((mark) => view.lastIndexOf(mark, matchStart - 1))) + 1;
+        const openers = Array.from(view.slice(start, matchEnd).matchAll(PROMO_OPENER));
+        if (openers.length) start += openers[openers.length - 1].index;
+
+        const tail = /[.!?…]+(?=[\s"”'’]|$)/.exec(view.slice(matchEnd));
         let end = tail ? matchEnd + tail.index + tail[0].length : text.length;
-        const domain = /^\s*(?:c[o0]m|net|org)(?!\w)[.!?]*/i.exec(text.slice(end)); // "site . com"
+        const domain = /^\s*(?:c[o0]m|net|org)(?!\w)[.!?]*/i.exec(view.slice(end)); // "site . com"
         if (domain) end += domain[0].length;
-        const sentence = text.slice(start, end);
-        if (sentence.length <= 200 && (!needsPromoWord || PROMO_WORD.test(sentence))) {
+
+        const sentence = view.slice(start, end);
+        if (sentence.length <= (openers.length ? 200 : 120) && (!needsPromoWord || PROMO_WORD.test(sentence))) {
           text = text.slice(0, start) + ' ' + text.slice(end);
           from = start;
         } else {
@@ -641,6 +670,7 @@
     const clone = cloneVisible(element);
     restoreMaskedEmails(clone);
     stripNoise(clone, page);
+    removePromoElements(clone);
     const paragraphs = toParagraphs(clone)
       .map((text) => cleanInline(stripPromo(page.watermarks.reduce((acc, mark) => acc.split(mark).join(''), text))))
       .filter((text) => text && !JUNK_PARAGRAPHS.some((pattern) => pattern.test(text)));
